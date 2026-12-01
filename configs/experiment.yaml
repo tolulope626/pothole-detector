@@ -1,0 +1,19 @@
+# Shared settings for ALL models (1, 2, 3) — change only with a recorded reason.
+model: yolo26n.pt          # small pretrained YOLO (proposal: "small pretrained detector")
+imgsz: 640
+device: mps                # training device; FPS measured separately on cpu
+seeds: [0, 1, 2]
+
+train:
+  epochs: null             # set after the timing test in Phase 2
+  batch: 16
+  optimizer: SGD           # fixed, never 'auto' (see note on confounding)
+  lr0: 0.01
+  patience: 0              # no early stopping: every model gets the same schedule
+
+tracking:
+  tracker: bytetrack.yaml  # proposal specifies ByteTrack; Ultralytics default is different
+
+pseudolabel:
+  thresholds: null         # grid set in Phase 6
+  windows: null            # grid set in Phase 7
