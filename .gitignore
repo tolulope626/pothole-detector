@@ -1,0 +1,21 @@
+# Environment
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Large / generated data (kept locally, not in Git)
+data/
+runs/
+*.pt
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.zip
+
+# macOS
+.DS_Store
+
+# Secrets
+.env

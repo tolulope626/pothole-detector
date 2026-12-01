@@ -1,0 +1,17 @@
+# using python 3.14.7
+ultralytics>=8.4.172   # first release listing Python 3.14 support
+torch
+torchvision
+opencv-python
+numpy
+
+# Tracking (needed by Ultralytics' built-in ByteTrack)
+lap
+
+# Data and analysis
+roboflow
+pandas
+scipy
+matplotlib
+pyyaml
+tqdm
