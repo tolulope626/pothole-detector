@@ -1,0 +1,8 @@
+Results (mean ± SD across seeds), 2026-12-09 09:06
+  test set  model                         mAP50                   Precision                      Recall  False alarms / empty frame
+  dashcam   model1                0.000 ± 0.000               0.000 ± 0.000               0.009 ± 0.016               0.241 ± 0.120
+  dashcam   model2                0.000 ± 0.000               0.000 ± 0.000               0.000 ± 0.000               0.032 ± 0.047
+  dashcam   model3                0.000 ± 0.000               0.000 ± 0.000               0.000 ± 0.000               0.000 ± 0.000
+  public    model1                0.698 ± 0.001               0.761 ± 0.022               0.641 ± 0.031                           —
+  public    model2                0.687 ± 0.020               0.763 ± 0.052               0.598 ± 0.043                           —
+  public    model3                0.700 ± 0.007               0.778 ± 0.025               0.634 ± 0.016                           —
