@@ -1,96 +1,95 @@
 import csv
-import sys
-import yaml
-import re
 import hashlib
 import random
+import re
 import shutil
+import sys
 from collections import defaultdict
 from pathlib import Path
 
-# finds the project folder from the location of this script
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-RAW = PROJECT_ROOT / "data" / "public" / "raw"
+import yaml
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]             # scripts/ -> pothole-detector/
+RAW = PROJECT_ROOT / "data" / "public" / "raw"                  # the Roboflow download, untouched
+OUT = PROJECT_ROOT / "data" / "public" / "dashcam"              # the subset this script builds
+SPLIT_CSV = PROJECT_ROOT / "manifests" / "public_dashcam_split.csv"
 SPLITS = ["train", "valid", "test"]
-MAX_HELDOUT_GROUP = 50          # groups larger than this will be forced into train
 TARGET = {"train": 0.70, "valid": 0.15, "test": 0.15}  # share of images per split
+MAX_HELDOUT_GROUP = 50  # groups larger than this always go to train
 SEED = 0                # fixes the random shuffle so the split is the same every run
 
-OUT = PROJECT_ROOT / "data" / "public" / "dashcam"
-SPLIT_CSV = PROJECT_ROOT / "manifests" / "public_dashcam_split.csv"
-
-
-# There are potentially 7 dashcam style families:  (family name , filename, pattern)
-# ^   means "at the start of the name"
-# \d+ means "one or more digits"
-# .*  means "anything"
-# -?  means "an optional dash"
-# the parentheses ( ) capture pieces such as the vehicle and the date;
-
+# The seven dashcam-style families: (family name, filename pattern, group rule).
+# The group rule builds the group key from the parts captured in brackets by the pattern:
+# m[1] is the first captured part, m[2] the second.
 FAMILIES = [
-    ("GRMN", re.compile(r"GRMN(\d+)-\d+"), lambda m: f"GRMN{m[1]}"),
-    ("Busan", re.compile(r"^-?(V\d+)[FB]_HY_\d+_(\d{8})_.*Busan"), lambda m: f"Busan_{m[1]}_{m[2]}"),
-    ("DASH_CAM", re.compile(r"DASH_CAM"), lambda m: "DASH_CAM"),
-    ("India", re.compile(r"^India_\d+"), lambda m: "India"),
-    ("vlcsnap", re.compile(r"^vlcsnap-(\d{4}-\d{2}-\d{2})-"), lambda m: f"vlcsnap_{m[1]}"),
-    ("frame", re.compile(r"^frame\d+"), lambda m: "frame"),
-    ("AM_PM", re.compile(r"^[AP]M_[A-Za-z]+_(CI\d+)_(\d{8})_"), lambda m: f"{m[1]}_{m[2]}"),
+    ("GRMN", re.compile(r"GRMN(\d+)-\d+"), lambda m: f"GRMN{m[1]}"),                                  # Garmin clip id
+    ("Busan", re.compile(r"^-?(V\d+)[FB]_HY_\d+_(\d{8})_.*Busan"), lambda m: f"Busan_{m[1]}_{m[2]}"),  # vehicle + date
+    ("DASH_CAM", re.compile(r"DASH_CAM"), lambda m: "DASH_CAM"),                                       # one video
+    ("India", re.compile(r"^India_\d+"), lambda m: "India"),                                           # one group
+    ("vlcsnap", re.compile(r"^vlcsnap-(\d{4}-\d{2}-\d{2})-"), lambda m: f"vlcsnap_{m[1]}"),            # screenshot date
+    ("frame", re.compile(r"^frame\d+"), lambda m: "frame"),                                            # one video
+    ("AM_PM", re.compile(r"^[AP]M_[A-Za-z]+_(CI\d+)_(\d{8})_"), lambda m: f"{m[1]}_{m[2]}"),           # camera + date
 ]
+FAMILY_NAMES = [family for family, _, _ in FAMILIES]           # just the names, for loops and tables
 
-FAMILY_NAMES = [family for family, _, _ in FAMILIES]
 
-# Returns teh family name for a dash-cam style image, or None for anything else
+
 def classify(filename):
+    # returns (family, group) for a dashcam-style image, or None for anything else
     for family, pattern, group_rule in FAMILIES:
         m = pattern.search(filename)
-        if m:
+        if m:                                                   # first family whose pattern matches
             return family, group_rule(m)
     return None
 
-# fingerprint of a file's exact bytes. identical files have identical fingerprints
+
 def md5(path):
+    # fingerprint of a file's exact bytes; identical files have identical fingerprints
     return hashlib.md5(path.read_bytes()).hexdigest()
 
 
-# find every dashcam-style image in the raw dataset. Returns a list of items
+
 def select_images():
+    # finds every dashcam-style image in the raw dataset and returns a list of items
     items = []
     for split in SPLITS:
         image_dir = RAW / split / "images"
-        for img in sorted(image_dir.glob("*.jpg")):
+        for img in sorted(image_dir.glob("*.jpg")):            # sorted so the order is the same every run
             result = classify(img.name)
-            if result is not None:
+            if result is not None:                              # skip images outside the seven families
                 family, group = result
                 items.append({"image": img, "family": family, "group": group, "raw_split": split})
     return items
 
-# collect items into groups: {group key: [items]}.
+
+
 def group_images(items):
-    groups = defaultdict(list)
+    # collects items into groups: {group key: [items]}
+    groups = defaultdict(list)                                  # a new key starts with an empty list
     for item in items:
         groups[item["group"]].append(item)
     return groups
 
 
-# give every group a split and copy it onto its items. Returns the large groups
-def assign_splits(items, groups):
 
+def assign_splits(items, groups):
+    # gives every group a split, copies it onto its items, and returns the large groups
     assignment = {}                       # group key -> split
 
-    # Large groups go straight to train
+    # large groups go straight to train
     big = sorted((g for g in groups if len(groups[g]) > MAX_HELDOUT_GROUP),
-                 key=lambda g: -len(groups[g]))
+                 key=lambda g: -len(groups[g]))                 # largest first, for the report
     for g in big:
         assignment[g] = "train"
 
-    # Split each family separately: shuffle its remaining groups (fixed seed) and give
+    # split each family separately: shuffle its remaining groups (fixed seed) and give
     # each one to the split furthest below the family's own target, as a fraction of it
-    rng = random.Random(SEED)
+    rng = random.Random(SEED)                                   # one generator for every family, so the split is repeatable
     for family in FAMILY_NAMES:
         family_groups = sorted(g for g in groups if groups[g][0]["family"] == family)
         family_total = sum(len(groups[g]) for g in family_groups)
-        target = {s: TARGET[s] * family_total for s in SPLITS}
-        count = {s: 0 for s in SPLITS}
+        target = {s: TARGET[s] * family_total for s in SPLITS}  # e.g. 70% of this family's images for train
+        count = {s: 0 for s in SPLITS}                          # images given to each split so far
         for g in family_groups:
             if g in assignment:           # large groups already in train
                 count["train"] += len(groups[g])
@@ -98,26 +97,27 @@ def assign_splits(items, groups):
         remaining = [g for g in family_groups if g not in assignment]
         rng.shuffle(remaining)
         for g in remaining:
-            split = max(SPLITS, key=lambda s: (target[s] - count[s]) / target[s])
+            split = max(SPLITS, key=lambda s: (target[s] - count[s]) / target[s])   # split missing the largest share of its target
             assignment[g] = split
             count[split] += len(groups[g])
 
-    for item in items:
+    for item in items:                                          # every image takes its group's split
         item["split"] = assignment[item["group"]]
     return big
 
-# return the groups whose images ended up in more than one split (should be none)
+
 def find_leaking_groups(items):
+    # returns the groups whose images ended up in more than one split (should be none)
     splits_per_group = defaultdict(set)
     for item in items:
         splits_per_group[item["group"]].add(item["split"])
     return [g for g, s in splits_per_group.items() if len(s) > 1]
 
 
-# duplicates 
-# set item["kept"] = False for valid/test images whose exact copy is in an earlier split.
-# train is never changed; duplicates within the same split are kept.
+
 def mark_duplicates(items):
+    # sets item["kept"] = False for valid/test images whose exact copy is in an earlier split;
+    # train is never changed, and duplicates within the same split are kept
     seen = set()                          # fingerprints from earlier splits
     for s in SPLITS:
         split_fingerprints = set()
@@ -127,26 +127,28 @@ def mark_duplicates(items):
             fingerprint = md5(item["image"])
             item["kept"] = not (s != "train" and fingerprint in seen)
             split_fingerprints.add(fingerprint)
-        seen |= split_fingerprints
+        seen |= split_fingerprints                              # added only after the whole split is done
 
-# Copy each kept image and its label file into data/public/dashcam/<split>/.
+
+
 def copy_files(items):
+    # copies each kept image and its label file into data/public/dashcam/<split>/
     for s in SPLITS:
         (OUT / s / "images").mkdir(parents=True)
         (OUT / s / "labels").mkdir(parents=True)
     for item in items:
-        if not item["kept"]:
+        if not item["kept"]:                                    # skip dropped duplicates
             continue
         image = item["image"]
-        label = RAW / item["raw_split"] / "labels" / f"{image.stem}.txt"
+        label = RAW / item["raw_split"] / "labels" / f"{image.stem}.txt"   # same name, .txt
         shutil.copy2(image, OUT / item["split"] / "images" / image.name)
         if label.exists():
             shutil.copy2(label, OUT / item["split"] / "labels" / label.name)
 
 
-# Write the data.yaml Ultralytics trains from, with the full path to the new dataset.
 def write_data_yaml():
-    names = yaml.safe_load((RAW / "data.yaml").read_text())["names"]
+    # writes the data.yaml Ultralytics trains from, with the full path to the new dataset
+    names = yaml.safe_load((RAW / "data.yaml").read_text())["names"]        # class names from the raw download
     data = {
         "path": str(OUT),
         "train": "train/images",
@@ -156,8 +158,9 @@ def write_data_yaml():
     }
     (OUT / "data.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
 
-# Record which split every selected image went to (small text file, kept in Git).
+
 def write_split_csv(items):
+    # records which split every selected image went to (small text file, kept in Git)
     SPLIT_CSV.parent.mkdir(exist_ok=True)
     with open(SPLIT_CSV, "w", newline="") as f:
         writer = csv.writer(f)
@@ -167,14 +170,15 @@ def write_split_csv(items):
                              item["raw_split"], item["split"], item["kept"]])
 
 
-# Report 
-# return the report as a list of lines (printed and saved to BUILD_REPORT.txt).
+
+
 def build_report(items, groups, big):
+    # returns the report as a list of lines (printed and saved to BUILD_REPORT.txt)
     lines = []
     total = len(items)
     lines.append(f"Selected {total} dashcam-style images in {len(groups)} groups\n")
     lines.append(f"  {'family':9s} {'images':>6s} {'groups':>6s} {'largest':>7s}")
-    for family in FAMILY_NAMES:
+    for family in FAMILY_NAMES:                                 # one row per family
         family_groups = [g for g in groups if groups[g][0]["family"] == family]
         n_images = sum(len(groups[g]) for g in family_groups)
         largest = max((len(groups[g]) for g in family_groups), default=0)
@@ -187,7 +191,7 @@ def build_report(items, groups, big):
         lines.append("  none")
 
     lines.append(f"\nFinal splits (seed {SEED}):")
-    for s in SPLITS:
+    for s in SPLITS:                                            # images, share and groups per split
         n_images = sum(1 for i in items if i["split"] == s)
         n_groups = len({i["group"] for i in items if i["split"] == s})
         lines.append(f"  {s:5s} {n_images:5d} images ({n_images / total * 100:4.1f}%), {n_groups:3d} groups")
@@ -197,7 +201,7 @@ def build_report(items, groups, big):
                  f"({'OK' if not leaking else 'PROBLEM: ' + ', '.join(leaking)})")
 
     lines.append(f"\n  {'family':9s} " + " ".join(f"{s:>6s}" for s in SPLITS))
-    for family in FAMILY_NAMES:
+    for family in FAMILY_NAMES:                                 # family x split table
         per_split = [sum(1 for i in items if i["family"] == family and i["split"] == s) for s in SPLITS]
         lines.append(f"  {family:9s} " + " ".join(f"{n:6d}" for n in per_split))
 
@@ -208,9 +212,10 @@ def build_report(items, groups, big):
         lines.append(f"  {s:5s} {kept:5d} images kept, {dropped} dropped")
     return lines
 
-# Main
+
 def main():
-    if OUT.exists():
+    # runs the five stages in order, then prints and saves the report
+    if OUT.exists():                                            # safety: never overwrite a finished dataset
         sys.exit(f"{OUT} already exists. To rebuild, delete it first:  rm -rf data/public/dashcam")
 
     items = select_images()              # stage 1
