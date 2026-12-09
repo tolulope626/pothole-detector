@@ -5,7 +5,7 @@ device: mps                # training device; FPS measured separately on cpu
 seeds: [0, 1, 2]
 
 train:
-  epochs: null             # set after the timing test in Phase 2
+  epochs: 50             # set after the timing test in Phase 2
   batch: 16
   optimizer: SGD           # fixed, never 'auto' (see note on confounding)
   lr0: 0.01
